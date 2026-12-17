@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Бриллиант — шахматы с разбором каждого хода</title>
+<meta name="description" content="Играйте с ботом или вдвоём и получайте оценку и объяснение каждого хода.">
+<meta property="og:title" content="Бриллиант — каждый ход под лупой">
+<meta property="og:description" content="Шахматы с движком и разбором ходов.">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Бриллиант","applicationCategory":"GameApplication"}</script>
+<style>
+:root{color-scheme:light;--bg:#eef2ee;--card:#fff;--text:#152421;--light:#e3e8df;--dark:#587e76;--accent:#e0a93b}
+:root[data-theme=dark]{color-scheme:dark;--bg:#101b19;--card:#1a2a27;--text:#e8efe9;--light:#c9d3c8;--dark:#456a63}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 'Golos Text',system-ui,sans-serif}
+h1,h2,.top b{font-family:Unbounded,system-ui,sans-serif}
+.top{position:sticky;top:0;z-index:5;display:flex;justify-content:space-between;align-items:center;padding:8px 16px;background:var(--bg);border-bottom:2px solid var(--accent)}
+main{max-width:640px;margin:auto;padding:0 12px 48px}
+.hero{padding:32px 0}
+h1{font-size:clamp(26px,7vw,44px);line-height:1.15;margin:0}
+button,select,.cta{font:inherit;color:var(--text);background:var(--card);border:1px solid var(--dark);border-radius:8px;padding:8px 12px;cursor:pointer}
+.cta{display:inline-block;background:var(--accent);border-color:var(--accent);color:#152421;font-weight:600;text-decoration:none}
+:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+.game{scroll-margin-top:60px}
+.controls{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.play{display:flex;gap:6px}
+.bar{width:12px;background:#222;display:flex;align-items:flex-end;border-radius:4px;overflow:hidden}
+.bar i{display:block;width:100%;height:50%;background:#f4f4ef;transition:height .5s}
+.wrap{position:relative;flex:1;aspect-ratio:1}
+#board{display:grid;grid-template:repeat(8,1fr)/repeat(8,1fr);width:100%;height:100%;touch-action:none}
+.sq{position:relative;border:0;border-radius:0;padding:0;min-width:0;min-height:0;background:var(--light)}
+.sq.d{background:var(--dark)}
+.sq.last{box-shadow:inset 0 0 0 99px #e0a93b66}
+.sq.sel{box-shadow:inset 0 0 0 4px var(--accent)}
+.sq.check{box-shadow:inset 0 0 14px 6px #d63a3a}
+.sq svg{display:block;width:100%;height:100%;pointer-events:none;stroke-width:1.5}
+.sq .w{fill:#fff;stroke:#17211f}
+.sq .b{fill:#17211f;stroke:#cfd8d4}
+.sq.move::after{content:"";position:absolute;inset:36%;border-radius:50%;background:#10201caa}
+#arrow{position:absolute;inset:0;pointer-events:none}
+#review{background:var(--card);border-left:6px solid var(--c,var(--dark));border-radius:8px;padding:12px}
+#history{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding-left:32px;max-height:220px;overflow:auto}
+#history button{width:100%;text-align:left;padding:4px 8px}
+details{padding:8px 0;border-bottom:1px solid var(--dark)}
+dialog{background:var(--card);color:var(--text);border:2px solid var(--accent);border-radius:12px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style>
+<script defer src="chess.min.js"></script>
+</head>
+<body>
+<header class="top"><b>Бриллиант</b><button id="theme">Сменить тему</button></header>
+<main>
+<section class="hero">
+  <h1>Каждый ход под лупой</h1>
+  <p>Играйте и сразу узнавайте, где был зевок, а где находка, и почему.</p>
+  <a class="cta" href="#game">Сыграть сейчас</a>
+</section>
+<section id="game" class="game">
+  <div class="controls">
+    <select id="mode" aria-label="Режим"><option value="bot">Против бота</option><option value="pvp">Вдвоём</option></select>
+    <select id="level" aria-label="Уровень"><option value="0">Новичок</option><option value="1">Любитель</option><option value="2" selected>Продвинутый</option><option value="3">Эксперт</option><option value="4">Мастер</option></select>
+    <select id="side" aria-label="Ваш цвет"><option value="w">Белыми</option><option value="b">Чёрными</option></select>
+    <button id="new">Новая партия</button>
+  </div>
+  <p id="status" role="status">Загружаю движок…</p>
+  <div class="play">
+    <div class="bar" aria-label="Оценка позиции"><i id="fill"></i></div>
+    <div class="wrap">
+      <div id="board" role="grid" aria-label="Шахматная доска"></div>
+      <svg id="arrow" viewBox="0 0 8 8" aria-hidden="true"></svg>
+    </div>
+  </div>
+  <p id="score">Оценка: 0.0</p>
+  <div class="controls"><button id="hint">Подсказка</button><button id="undo">Отменить ход</button><button id="flip">Развернуть</button></div>
+  <article id="review" aria-live="polite">Сделайте ход, и здесь появится разбор.</article>
+  <ol id="history"></ol>
+</section>
+<section>
+  <h2>Вопросы</h2>
+  <details><summary>Что значат оценки?</summary><p>Блестящий: верная жертва. Отличный: единственный сильный ход. Хороший: позиция не ухудшилась. Неточность: потеря от 0,3 пешки, ошибка: от 0,8, зевок: больше 2.</p></details>
+  <details><summary>Какой движок работает?</summary><p>Stockfish, встроенный в приложение. Если он не запустился, включается простой встроенный, его оценки заметно слабее.</p></details>
+  <details><summary>Нужен ли интернет?</summary><p>Нет, всё уже внутри приложения.</p></details>
+</section>
+</main>
+<dialog id="promo"><p>В кого превратить пешку?</p><form method="dialog"><button value="q">Ферзь</button><button value="r">Ладья</button><button value="b">Слон</button><button value="n">Конь</button></form></dialog>
+<script>addEventListener('DOMContentLoaded',()=>{
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+if (!window.Chess) { $('#status').textContent = 'Не загрузились правила игры. Проверьте интернет и обновите страницу.'; return; }
+
+const VAL = { p:1, n:3, b:3, r:5, q:9, k:100 };
+const NAME = { p:'пешку', n:'коня', b:'слона', r:'ладью', q:'ферзя', k:'короля' };
+const PATH = {
+  p:'M22.5 9a6 6 0 0 1 3.5 11L30 34H15l4-14a6 6 0 0 1 3.5-11zM11 35h23v5H11z',
+  r:'M11 8h5v4h4V8h5v4h4V8h5v10l-4 3 1 13H14l1-13-4-3zM9 35h27v5H9z',
+  n:'M14 34c0-8 9-10 8-16l-8 5-5-5 10-9 2-4 4 4c8 3 11 12 8 25zM10 35h26v5H10z',
+  b:'M22.5 5a3 3 0 0 1 1.5 6c10 7 8 14 3 18l2 5H16l2-5c-5-4-7-11 3-18a3 3 0 0 1 1.5-6zM11 35h23v5H11z',
+  q:'M8 12l8 9 2-13 4.5 12L27 8l2 13 8-9-6 22H14zM10 35h25v5H10z',
+  k:'M20 3h5v4h4v5h-4v6c12-7 20 5 7 16H13C0 23 8 11 20 18v-6h-4V7h4zM11 35h23v5H11z'
+};
+const LEVELS = [
+  { depth:1, skill:0, random:.4 }, { depth:3, skill:3, random:.15 },
+  { depth:5, skill:8, random:0 }, { depth:8, skill:15, random:0 },
+  { time:1500, skill:20, random:0 }
+];
+const uci = m => m.from + m.to + (m.promotion || '');
+const parse = u => ({ from:u.slice(0,2), to:u.slice(2,4), promotion:u[4] });
+
+/* ===== Движок: Stockfish, при неудаче встроенный минимакс ===== */
+const Engine = (() => {
+  const URL_SF = 'stockfish.js';
+  let worker = null, listener = () => {}, queue = Promise.resolve();
+  const ready = new Promise(done => {
+    const fail = () => { if (worker) worker.terminate(); worker = null; done(false); };
+    try {
+      worker = new Worker(URL_SF);
+      const timer = setTimeout(fail, 10000);
+      worker.onerror = () => { clearTimeout(timer); fail(); };
+      worker.onmessage = e => {
+        if (e.data === 'uciok') { clearTimeout(timer); done(true); }
+        else listener(String(e.data));
+      };
+      worker.postMessage('uci');
+    } catch { fail(); }
+  });
+
+  function stockfish(fen, o) {
+    return new Promise(resolve => {
+      const lines = [];
+      listener = text => {
+        const m = text.match(/multipv (\d+) score (cp|mate) (-?\d+).* pv (\S+)/);
+        if (m) {
+          const v = +m[3];
+          lines[m[1] - 1] = { move:m[4], score: m[2] === 'cp' ? v : Math.sign(v) * (10000 - Math.abs(v) * 10) };
+        }
+        if (text.startsWith('bestmove')) resolve({ best:text.split(' ')[1], lines });
+      };
+      worker.postMessage(`setoption name Skill Level value ${o.skill ?? 20}`);
+      worker.postMessage('setoption name MultiPV value 2');
+      worker.postMessage(`position fen ${fen}`);
+      worker.postMessage(o.time ? `go movetime ${o.time}` : `go depth ${o.depth}`);
+    });
+  }
+
+  // Запасной движок: материал + близость к центру, альфа-бета и досчёт взятий
+  function evaluate(g) {
+    let s = 0;
+    g.board().forEach((row, y) => row.forEach((p, x) => {
+      if (!p || p.type === 'k') return;
+      const v = VAL[p.type] * 100 + (7 - Math.abs(3.5 - x) - Math.abs(3.5 - y)) * 4;
+      s += p.color === g.turn() ? v : -v;
+    }));
+    return s;
+  }
+  function negamax(g, depth, a, b, q) {
+    let moves = g.moves({ verbose:true });
+    if (!moves.length) return g.in_check() ? -9990 - depth : 0;
+    if (depth <= 0) {
+      const stand = evaluate(g);
+      if (stand >= b || q <= 0) return stand;
+      a = Math.max(a, stand);
+      moves = moves.filter(m => m.captured);
+    }
+    moves.sort((x, y) => (VAL[y.captured] || 0) - (VAL[x.captured] || 0));
+    for (const m of moves) {
+      g.move(m);
+      const s = -negamax(g, depth - 1, -b, -a, depth <= 0 ? q - 1 : q);
+      g.undo();
+      if (s >= b) return s;
+      a = Math.max(a, s);
+    }
+    return a;
+  }
+  async function minimax(fen, o) {
+    await new Promise(r => setTimeout(r, 40));
+    const g = new Chess(fen), depth = Math.min(o.depth || 2, 2);
+    const lines = g.moves({ verbose:true }).map(m => {
+      g.move(m);
+      const score = -negamax(g, depth - 1, -20000, 20000, 3);
+      g.undo();
+      return { move:uci(m), score };
+    }).sort((x, y) => y.score - x.score);
+    return { best:lines[0].move, lines };
+  }
+  const search = (fen, o) => {
+    const job = queue.then(async () => (await ready) ? stockfish(fen, o) : minimax(fen, o));
+    queue = job.catch(() => {});
+    return job;
+  };
+  return { ready, search };
+})();
+
+/* ===== Разбор хода ===== */
+const Analyzer = (() => {
+  const san = (fen, u) => { const m = new Chess(fen).move(parse(u)); return m ? m.san : u; };
+  // Какие ценные фигуры атакует фигура на поле sq (две и больше = вилка)
+  function fork(fen, sq) {
+    const g = new Chess(fen), p = g.get(sq);
+    if (!p) return false;
+    const f = fen.split(' ');
+    f[1] = p.color; f[3] = '-';
+    if (!g.load(f.join(' '))) return false;
+    return g.moves({ square:sq, verbose:true }).filter(m => VAL[m.captured] >= 3).length >= 2;
+  }
+  // Жертва: фигуру можно выгодно забрать
+  function isSacrifice(fenAfter, m) {
+    if (VAL[m.piece] < 3 || m.piece === 'k') return false;
+    const g = new Chess(fenAfter), gain = VAL[m.piece] - (VAL[m.captured] || 0);
+    if (gain < 2) return false;
+    return g.moves({ verbose:true }).filter(x => x.to === m.to).some(x => {
+      if (VAL[x.piece] < VAL[m.piece]) return true;
+      g.move(x);
+      const defended = g.moves({ verbose:true }).some(y => y.to === m.to);
+      g.undo();
+      return !defended;
+    });
+  }
+  function classify(fenBefore, m, fenAfter, before, after) {
+    const end = new Chess(fenAfter);
+    if (end.in_checkmate()) return make('great', 'Мат! Партия выиграна этим ходом.');
+    const clamp = s => Math.max(-2000, Math.min(2000, s));
+    const top = before.lines[0].score;
+    const played = after ? -after.lines[0].score : 0;
+    const loss = Math.max(0, clamp(top) - clamp(played));
+    const isBest = uci(m) === before.best;
+    const second = before.lines[1];
+    let key = 'good';
+    if (!isBest && loss > 200) key = 'blunder';
+    else if (!isBest && loss > 80) key = 'mistake';
+    else if (!isBest && loss > 30) key = 'inaccuracy';
+    else if (isSacrifice(fenAfter, m) && played > -50 && top < 700) key = 'brilliant';
+    else if (isBest && second && top - second.score > 150) key = 'great';
+
+    const why = [];
+    const reply = after && after.best ? new Chess(fenAfter).move(parse(after.best)) : null;
+    if (key === 'brilliant') why.push(`Вы жертвуете ${NAME[m.piece]}, и позиция это оправдывает.`);
+    if (key === 'great') why.push('Это единственный по-настоящему сильный ход: остальные заметно хуже.');
+    if (loss > 30 && !isBest) {
+      if (after && after.lines[0].score > 9000) why.push('Вы допускаете форсированный мат.');
+      else if (reply) {
+        const g = new Chess(fenAfter); g.move(reply);
+        if (fork(g.fen(), reply.to)) why.push(`Соперник ходом ${reply.san} ставит вилку.`);
+        else if (reply.captured) why.push(`Соперник может взять ${NAME[reply.captured]} ходом ${reply.san}.`);
+        else why.push(`Сильный ответ соперника: ${reply.san}.`);
+      }
+      if (top > 9000 && played < 9000) why.push('Упущен форсированный мат.');
+      why.push(`Потеря примерно ${(loss / 100).toFixed(1)} пешки.`);
+    } else {
+      if (m.san.startsWith('O-O')) why.push('Рокировка уводит короля в безопасность и вводит ладью в игру.');
+      else if (m.promotion) why.push('Пешка превратилась в фигуру.');
+      else if (m.captured) why.push(`Вы взяли ${NAME[m.captured]}.`);
+      else if ('nb'.includes(m.piece) && '18'.includes(m.from[1])) why.push('Развитие лёгкой фигуры.');
+      else if (['d4','e4','d5','e5'].includes(m.to)) why.push('Борьба за центр.');
+      if (end.in_check()) why.push('Шах: соперник обязан защищаться.');
+      if (fork(fenAfter, m.to)) why.push('Фигура атакует сразу две цели.');
+      if (!why.length) why.push('Позиция не ухудшилась.');
+    }
+    if (!isBest && loss > 10) why.push(`Точнее было ${san(fenBefore, before.best)}.`);
+    return make(key, why.join(' '));
+  }
+  const TYPES = {
+    brilliant:['‼ Блестящий ход','#9b5de5'], great:['! Отличный ход','#1f9d55'], good:['✓ Хороший ход','#8ac926'],
+    inaccuracy:['?! Неточность','#e9c400'], mistake:['? Ошибка','#f3802b'], blunder:['?? Зевок','#d63a3a']
+  };
+  const make = (key, text) => ({ title:TYPES[key][0], color:TYPES[key][1], text });
+  return { classify };
+})();
+
+/* ===== Интерфейс и партия ===== */
+let game = new Chess(), notes = [], selected = null, flipped = false, busy = false, gen = 0, cache = null, whiteScore = 0, down = null;
+const board = $('#board');
+const human = () => $('#mode').value === 'pvp' || game.turn() === $('#side').value;
+const analyse = fen => {
+  if (!cache || cache.fen !== fen) cache = { fen, result:Engine.search(fen, { depth:12 }) };
+  return cache.result;
+};
+
+function render() {
+  const last = game.history({ verbose:true }).pop();
+  const targets = selected ? game.moves({ square:selected, verbose:true }).map(m => m.to) : [];
+  const focus = document.activeElement?.dataset?.sq;
+  board.innerHTML = '';
+  for (let i = 0; i < 64; i++) {
+    const n = flipped ? 63 - i : i, x = n % 8, y = Math.floor(n / 8);
+    const sq = 'abcdefgh'[x] + (8 - y), p = game.get(sq), el = document.createElement('button');
+    el.className = 'sq' + ((x + y) % 2 ? ' d' : '') + (last && (last.from === sq || last.to === sq) ? ' last' : '')
+      + (selected === sq ? ' sel' : '') + (targets.includes(sq) ? ' move' : '')
+      + (p && p.type === 'k' && p.color === game.turn() && game.in_check() ? ' check' : '');
+    el.dataset.sq = sq;
+    el.setAttribute('aria-label', sq + (p ? `, ${p.color === 'w' ? 'белые' : 'чёрные'}: ${NAME[p.type]}` : ', пусто'));
+    if (p) el.innerHTML = `<svg viewBox="0 0 45 45"><path class="${p.color}" d="${PATH[p.type]}"/></svg>`;
+    board.append(el);
+  }
+  if (focus) board.querySelector(`[data-sq="${focus}"]`).focus();
+  $('#arrow').innerHTML = '';
+  $('#status').textContent = game.in_checkmate() ? `Мат. Победили ${game.turn() === 'w' ? 'чёрные' : 'белые'}.`
+    : game.in_stalemate() ? 'Пат. Ничья.' : game.in_threefold_repetition() ? 'Ничья: троекратное повторение.'
+    : game.insufficient_material() ? 'Ничья: недостаточно фигур для мата.' : game.in_draw() ? 'Ничья по правилу 50 ходов.'
+    : busy ? 'Движок думает…' : `Ход ${game.turn() === 'w' ? 'белых' : 'чёрных'}${game.in_check() ? ', шах' : ''}.`;
+  $('#fill').style.height = 50 + 50 * Math.tanh(whiteScore / 500) + '%';
+  $('#score').textContent = 'Оценка (плюс в пользу белых): ' + (Math.abs(whiteScore) > 9000 ? 'мат' : (whiteScore / 100).toFixed(1));
+  const list = $('#history');
+  list.innerHTML = '';
+  game.history().forEach((s, i) => {
+    const li = document.createElement('li'), b = document.createElement('button');
+    b.textContent = s + (notes[i] ? ' ' + notes[i].title.split(' ')[0] : '');
+    b.onclick = () => show(notes[i], s);
+    li.append(b); list.append(li);
+  });
+}
+
+function show(note, s) {
+  const r = $('#review');
+  r.style.setProperty('--c', note ? note.color : '');
+  r.textContent = note ? `${s}: ${note.title.replace(/^\S+ /, '')}. ${note.text}` : `${s}: ход бота.`;
+}
+
+const over = () => game.game_over();
+
+async function play(move) {
+  const id = gen, fen = game.fen(), isHuman = human(), turn = game.turn();
+  const beforeP = isHuman ? analyse(fen) : null;
+  const m = game.move(move);
+  if (!m) return;
+  const i = game.history().length - 1, after = game.fen();
+  busy = true; selected = null; notes[i] = null; render();
+  const next = over() ? null : await analyse(after);
+  const before = beforeP && await beforeP;
+  if (id !== gen) return;
+  if (next) whiteScore = next.lines[0].score * (game.turn() === 'w' ? 1 : -1);
+  else whiteScore = game.in_checkmate() ? (turn === 'w' ? 10000 : -10000) : 0;
+  if (before) { notes[i] = Analyzer.classify(fen, m, after, before, next); show(notes[i], m.san); }
+  busy = false; render();
+  botTurn();
+}
+
+async function botTurn() {
+  if (busy || over() || human()) return;
+  const id = gen, level = LEVELS[$('#level').value];
+  busy = true; render();
+  let choice;
+  if (Math.random() < level.random) {
+    const all = game.moves({ verbose:true });
+    choice = all[Math.floor(Math.random() * all.length)];
+  } else choice = parse((await Engine.search(game.fen(), level)).best);
+  if (id !== gen) return;
+  busy = false;
+  await play(choice);
+}
+
+async function attempt(from, to) {
+  const m = game.moves({ square:from, verbose:true }).find(x => x.to === to);
+  if (!m) return false;
+  let promotion;
+  if (m.promotion) {
+    const d = $('#promo');
+    d.returnValue = ''; d.showModal();
+    await new Promise(r => d.addEventListener('close', r, { once:true }));
+    promotion = d.returnValue || 'q';
+  }
+  play({ from, to, promotion });
+  return true;
+}
+
+async function pick(sq) {
+  if (busy || over() || !human()) return;
+  if (selected && await attempt(selected, sq)) return;
+  const p = game.get(sq);
+  selected = p && p.color === game.turn() && selected !== sq ? sq : null;
+  render();
+}
+
+// Касание и перетаскивание
+board.addEventListener('pointerdown', e => {
+  const sq = e.target.dataset.sq;
+  if (!sq) return;
+  e.target.releasePointerCapture(e.pointerId);
+  down = sq; pick(sq);
+});
+board.addEventListener('pointerup', e => {
+  const sq = document.elementFromPoint(e.clientX, e.clientY)?.dataset.sq;
+  if (sq && down && sq !== down && selected === down) pick(sq);
+  down = null;
+});
+// Клавиатура: Enter даёт click с detail 0, стрелки двигают фокус
+board.addEventListener('click', e => { if (e.detail === 0) pick(e.target.dataset.sq); });
+board.addEventListener('keydown', e => {
+  const step = { ArrowLeft:-1, ArrowRight:1, ArrowUp:-8, ArrowDown:8 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  board.children[[...board.children].indexOf(e.target) + step]?.focus();
+});
+
+function reset() {
+  gen++; game = new Chess(); notes = []; selected = null; busy = false; cache = null; whiteScore = 0;
+  flipped = $('#mode').value === 'bot' && $('#side').value === 'b';
+  $('#review').textContent = 'Сделайте ход, и здесь появится разбор.';
+  $('#review').style.removeProperty('--c');
+  render(); botTurn();
+}
+$('#new').onclick = $('#mode').onchange = $('#side').onchange = reset;
+$('#flip').onclick = () => { flipped = !flipped; render(); };
+$('#undo').onclick = () => {
+  if (busy) return;
+  game.undo();
+  if (!human()) game.undo();
+  notes.length = game.history().length; selected = null; whiteScore = 0;
+  render(); botTurn();
+};
+$('#hint').onclick = async () => {
+  if (busy || over() || !human()) return;
+  const id = gen, fen = game.fen(), { best } = await analyse(fen);
+  if (id !== gen || game.fen() !== fen) return;
+  const xy = s => {
+    const x = s.charCodeAt(0) - 97, y = 8 - s[1];
+    return flipped ? [7.5 - x, 7.5 - y] : [x + .5, y + .5];
+  };
+  const [a, b] = xy(best), [c, d] = xy(best.slice(2));
+  $('#arrow').innerHTML = `<line x1="${a}" y1="${b}" x2="${c}" y2="${d}" stroke="#e0a93b" stroke-width=".18" stroke-linecap="round"/><circle cx="${c}" cy="${d}" r=".25" fill="#e0a93b"/>`;
+};
+
+/* ===== Тема ===== */
+const setTheme = t => { document.documentElement.dataset.theme = t; try { localStorage.setItem('theme', t); } catch {} };
+let saved = null;
+try { saved = localStorage.getItem('theme'); } catch {}
+setTheme(saved || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+$('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+
+render(); botTurn();
+Engine.ready.then(ok => { render(); if (!ok) $('#status').textContent = 'Stockfish не загрузился: работает простой встроенный движок.'; });
+})();
+});</script>
+</body>
+</html>
